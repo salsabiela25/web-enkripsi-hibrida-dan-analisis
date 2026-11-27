@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Enkriptor Hibrida AES-CBC + RSA</title>
+
+    <!-- Tailwind (untuk styling) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- JSZip (untuk bundling ZIP) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+    <!-- SheetJS (untuk ekspor Excel .xlsx) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+    <!-- Custom UI -->
+    <link rel="stylesheet" href="UInya.css" />
+</head>
+
+<body>
+
+    <button class="menu-toggle">☰</button>
+
+    <aside class="sidebar">
+        <h1>Enkriptor Hibrida</h1>
+        <p>AES-CBC &rsaquo; RSA (Ciphertext)</p>
+
+        <div class="sidebar-section">
+            <button id="btnGenerateKeys" class="btn">
+                Buat Pasangan Kunci RSA
+            </button>
+            <div class="small muted mt8">
+                Kunci akan dibuat di browser (tanpa server).
+            </div>
+        </div>
+
+        <div class="sidebar-section">
+            <button id="btnExportPublic" class="btn ghost" disabled>
+                Ekspor Kunci Publik
+            </button>
+            <a id="downloadPublicLink" class="hidden" download="public.pem"></a>
+
+            <div style="height:8px"></div>
+
+            <button id="btnExportPrivate" class="btn ghost" disabled>
+                Ekspor Kunci Privat
+            </button>
+            <a id="downloadPrivateLink" class="hidden" download="private.pem"></a>
+        </div>
+    </aside>
+
+    <main class="content">
+
+        <header class="card topcard">
+            <div>
+                <h2>Aplikasi Enkripsi File Hibrida (AES-CBC + RSA)</h2>
+                <div class="muted">
+                    Proses: File dienkripsi dengan <b>AES-CBC</b> terlebih dahulu, kemudian ciphertext-nya dienkripsi
+                    lagi dengan <b>RSA-OAEP</b>.
+                </div>
+            </div>
+        </header>
+
+        <!-- 1. PILIH FILE -->
+        <section class="card">
+            <h3>1. Pilih File Gambar</h3>
+            <input id="fileInput" type="file" multiple accept="image/*">
+
+            <h3>Preview Citra dan Proses</h3>
+            <div class="table-container" style="overflow-x: auto;">
+                <table id="previewTable" style="min-width: 1200px;">
+                    <thead>
+                        <tr>
+                            <th>No</th>
+                            <th>Nama File</th>
+                            <th>Citra Asli</th>
+                            <th>Cipher AES-CBC</th>
+                            <th>Cipher RSA</th>
+                            <th>Dekripsi RSA</th>
+                            <th>Dekripsi AES-CBC</th>
+                            <th>Histogram Asli</th>
+                            <th>Histogram AES</th>
+                            <th>Histogram RSA</th>
+                            <th>Histogram Dekripsi</th>
+                            <th>Unduh Paket</th>
+                        </tr>
+                    </thead>
+                    <tbody id="previewBody">
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- KONFIGURASI KUNCI AES & IV (OPSIONAL) -->
+        <section class="card">
+            <h3>Konfigurasi Kunci AES-128 & IV</h3>
+            <p class="text-xs text-gray-500 mb-3">
+                Secara default (jika dikosongkan), sistem akan membuat Kunci AES dan IV acak (CSPRNG) untuk setiap file.
+                Dapat juga menentukan Kunci teks (16 karakter) atau Hex (32 digit) secara manual untuk validasi
+                perhitungan bab 4.
+            </p>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="bg-gray-50 p-3 rounded border">
+                    <label class="small font-bold block mb-1">🔑 Kunci AES-128 (16 Karakter Teks / 32 Hex):</label>
+                    <input id="aesKeyInput" type="text" placeholder="Kosong = Acak Otomatis (CSPRNG)"
+                        class="w-full p-2 border rounded font-mono text-sm bg-white" maxlength="64" />
+                    <span id="aesKeyStatus" class="text-xs text-indigo-600 font-semibold block mt-1">Status: Otomatis
+                        Acak per File</span>
+                </div>
+                <div class="bg-gray-50 p-3 rounded border">
+                    <label class="small font-bold block mb-1">🛡️ Initialization Vector / IV (16 Karakter Teks / 32
+                        Hex):</label>
+                    <input id="aesIvInput" type="text" placeholder="Kosong = Acak Otomatis (CSPRNG)"
+                        class="w-full p-2 border rounded font-mono text-sm bg-white" maxlength="64" />
+                    <span id="aesIvStatus" class="text-xs text-indigo-600 font-semibold block mt-1">Status: Otomatis
+                        Acak per File</span>
+                </div>
+            </div>
+            <div class="controls mt-3 flex flex-wrap gap-2">
+                <button id="btnGenAesKeyIv" type="button" class="btn ghost text-xs">🎲 Acak Kunci & IV Baru</button>
+                <button id="btnClearAesKeyIv" type="button" class="btn ghost text-xs">🗑️ Reset (Gunakan
+                    Otomatis)</button>
+            </div>
+        </section>
+
+        <!-- 2. ENKRIPSI -->
+        <section class="card">
+            <h3>2. Enkripsi</h3>
+            <div class="controls">
+                <button id="btnEncryptNow" class="btn" disabled>
+                    Enkripsi semua
+                </button>
+                <button id="btnImportPublicGenerated" class="btn ghost">Gunakan Kunci Publik (Hasil Pembuatan)</button>
+                <button id="btnStopProcess" class="btn ghost">Hentikan</button>
+                <button id="btnDownloadEncryptedAll" class="btn ghost" disabled>Unduh Semua Paket (.zip)</button>
+            </div>
+        </section>
+
+        <!-- 3. DEKRIPSI -->
+        <section class="card">
+            <h3>3. Dekripsi</h3>
+            <label class="small muted font-bold block mb-1">Unggah Paket (.enc)</label>
+            <input id="encryptedPackageFile" type="file" accept=".enc" multiple class="mb-4" />
+
+            <label class="small muted font-bold block mb-1">Unggah Kunci Privat (PEM)</label>
+            <input id="privateKeyFileInput" type="file" accept=".pem" class="mb-4" />
+
+            <div class="controls mt-2">
+                <button id="btnImportPrivate" class="btn">
+                    Impor & Gunakan Kunci Privat Ini
+                </button>
+                <button id="btnDecryptNow" class="btn" disabled>
+                    Dekripsi Semua
+                </button>
+                <button id="btnDownloadAll" class="btn ghost" disabled>Unduh Semua Hasil</button>
+            </div>
+        </section>
+
+        <!-- LOG TERMINAL -->
+        <section class="card">
+            <h3>Log Terminal Proses Detail</h3>
+            <div style="display: flex; gap: 15px; flex-wrap: wrap;">
+                <div style="flex: 1; min-width: 250px;">
+                    <h4 class="font-bold mb-1">Log Pembuatan Kunci</h4>
+                    <div id="resultGenKey" class="log"
+                        style="height: 350px; overflow-y: auto; background: #1e1e1e; color: #39ff14; font-family: monospace; padding: 10px; border-radius: 5px; font-size: 11px;">
+                    </div>
+                </div>
+                <div style="flex: 1; min-width: 250px;">
+                    <h4 class="font-bold mb-1">Log Proses Enkripsi</h4>
+                    <div id="resultEncrypt" class="log"
+                        style="height: 350px; overflow-y: auto; background: #1e1e1e; color: #39ff14; font-family: monospace; padding: 10px; border-radius: 5px; font-size: 11px;">
+                    </div>
+                </div>
+                <div style="flex: 1; min-width: 250px;">
+                    <h4 class="font-bold mb-1">Log Proses Dekripsi</h4>
+                    <div id="resultDecrypt" class="log"
+                        style="height: 350px; overflow-y: auto; background: #1e1e1e; color: #39ff14; font-family: monospace; padding: 10px; border-radius: 5px; font-size: 11px;">
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- PENGUJIAN & EVALUASI METRIK -->
+        <section class="card">
+            <div class="mb-4">
+                <h3 class="mb-2">Hasil Pengujian & Evaluasi Metrik</h3>
+                <div class="tab-buttons flex flex-wrap gap-2">
+                    <button
+                        class="tab-btn active px-3 py-1 bg-indigo-100 text-indigo-700 font-semibold rounded text-sm hover:bg-indigo-200"
+                        data-tab="tab-waktu">1. Waktu Proses</button>
+                    <button
+                        class="tab-btn px-3 py-1 bg-gray-100 text-gray-700 font-semibold rounded text-sm hover:bg-gray-200"
+                        data-tab="tab-ukuran">2. Perubahan Ukuran</button>
+                    <button
+                        class="tab-btn px-3 py-1 bg-gray-100 text-gray-700 font-semibold rounded text-sm hover:bg-gray-200"
+                        data-tab="tab-kualitas">3. Metrik Citra (MSE/MAE/PSNR)</button>
+                    <button
+                        class="tab-btn px-3 py-1 bg-gray-100 text-gray-700 font-semibold rounded text-sm hover:bg-gray-200"
+                        data-tab="tab-master">4. Master Lengkap</button>
+                </div>
+            </div>
+
+            <!-- TAB 1: WAKTU PROSES -->
+            <div id="tab-waktu" class="tab-pane active">
+                <div class="table-container" style="overflow-x: auto;">
+                    <table id="timeTable" style="min-width: 1200px;">
+                        <thead>
+                            <tr>
+                                <th>No</th>
+                                <th>Nama File</th>
+                                <th>Kunci AES &amp; IV (per gambar)</th>
+                                <th>Waktu Enc AES (s)</th>
+                                <th>Waktu Enc RSA (s)</th>
+                                <th>Total Enkripsi (s)</th>
+                                <th>Waktu Dec RSA (s)</th>
+                                <th>Waktu Dec AES (s)</th>
+                                <th>Total Dekripsi (s)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="metricsTimeBody"></tbody>
+                        <tfoot id="metricsTimeFoot">
+                            <tr>
+                                <td colspan="3" class="text-left font-bold pl-4">RATA-RATA</td>
+                                <td id="avgEncAES">-</td>
+                                <td id="avgEncRSA">-</td>
+                                <td id="avgEncTot">-</td>
+                                <td id="avgDecRSA">-</td>
+                                <td id="avgDecAES">-</td>
+                                <td id="avgDecTot">-</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+
+            <!-- TAB 2: PERUBAHAN UKURAN -->
+            <div id="tab-ukuran" class="tab-pane">
+                <div class="table-container" style="overflow-x: auto;">
+                    <table id="sizeTable" style="min-width: 1200px;">
+                        <thead>
+                            <tr>
+                                <th>No</th>
+                                <th>Nama File</th>
+                                <th>Ukuran Asli</th>
+                                <th>Ukuran Cipher AES</th>
+                                <th>Selisih AES</th>
+                                <th>% Ubah AES</th>
+                                <th>Ukuran Cipher RSA</th>
+                                <th>Selisih RSA</th>
+                                <th>% Ubah RSA</th>
+                                <th>Ukuran Dekripsi</th>
+                                <th>Status Rekonstruksi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="metricsSizeBody"></tbody>
+                        <tfoot id="metricsSizeFoot">
+                            <tr>
+                                <td colspan="2" class="text-left font-bold pl-4">RATA-RATA</td>
+                                <td id="avgSizeOri">-</td>
+                                <td id="avgSizeAES">-</td>
+                                <td id="avgDeltaAES">-</td>
+                                <td id="avgPctAES">-</td>
+                                <td id="avgSizeRSA">-</td>
+                                <td id="avgDeltaRSA">-</td>
+                                <td id="avgPctRSA">-</td>
+                                <td id="avgSizeDec">-</td>
+                                <td id="avgLosslessStatus">-</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+
+            <!-- TAB 3: METRIK CITRA (MSE, MAE, PSNR) -->
+            <div id="tab-kualitas" class="tab-pane">
+                <div class="table-container" style="overflow-x: auto;">
+                    <table id="qualityTable" style="min-width: 1300px;">
+                        <thead>
+                            <tr>
+                                <th rowspan="2">No</th>
+                                <th rowspan="2">Nama File</th>
+                                <th colspan="3" class="bg-indigo-700">Tahap 1: Simetris (Asli vs Cipher AES-CBC)</th>
+                                <th colspan="3" class="bg-blue-700">Tahap 2: Asimetris (Asli vs Cipher RSA/Final)</th>
+                                <th colspan="3" class="bg-emerald-700">Tahap 3: Dekripsi (Asli vs Rekonstruksi)</th>
+                            </tr>
+                            <tr>
+                                <th>MSE</th>
+                                <th>MAE</th>
+                                <th>PSNR (dB)</th>
+                                <th>MSE</th>
+                                <th>MAE</th>
+                                <th>PSNR (dB)</th>
+                                <th>MSE</th>
+                                <th>MAE</th>
+                                <th>PSNR (dB)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="metricsQualityBody"></tbody>
+                        <tfoot id="metricsQualityFoot">
+                            <tr>
+                                <td colspan="2" class="text-left font-bold pl-4">RATA-RATA</td>
+                                <td id="avgMseAES">-</td>
+                                <td id="avgMaeAES">-</td>
+                                <td id="avgPsnrAES">-</td>
+                                <td id="avgMseRSA">-</td>
+                                <td id="avgMaeRSA">-</td>
+                                <td id="avgPsnrRSA">-</td>
+                                <td id="avgMseDec">-</td>
+                                <td id="avgMaeDec">-</td>
+                                <td id="avgPsnrDec">-</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+
+            <!-- TAB 4: TABEL MASTER LENGKAP -->
+            <div id="tab-master" class="tab-pane">
+                <div class="table-container" style="overflow-x: auto;">
+                    <table id="metricsTable" style="min-width: 2500px;">
+                        <thead>
+                            <tr>
+                                <th>No</th>
+                                <th>Nama File</th>
+                                <th>Waktu Enc AES (s)</th>
+                                <th>Waktu Enc RSA (s)</th>
+                                <th>Total Enc (s)</th>
+                                <th>MSE (AES-CBC)</th>
+                                <th>MAE (AES-CBC)</th>
+                                <th>PSNR (AES-CBC)</th>
+                                <th>MSE (RSA Final)</th>
+                                <th>MAE (RSA Final)</th>
+                                <th>PSNR (RSA Final)</th>
+                                <th>Waktu Dec RSA (s)</th>
+                                <th>Waktu Dec AES (s)</th>
+                                <th>Total Dec (s)</th>
+                                <th>MSE (Dekripsi)</th>
+                                <th>MAE (Dekripsi)</th>
+                                <th>PSNR (Dekripsi)</th>
+                                <th>Ukuran Asli</th>
+                                <th>Ukuran Cipher AES</th>
+                                <th>% Ubah AES</th>
+                                <th>Ukuran Cipher RSA</th>
+                                <th>% Ubah RSA</th>
+                                <th>Ukuran Dekripsi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="metricsBody"></tbody>
+                        <tfoot id="metricsMasterFoot">
+                            <tr>
+                                <td colspan="2" class="text-left font-bold pl-4">RATA-RATA</td>
+                                <td id="mAvgEncAES">-</td>
+                                <td id="mAvgEncRSA">-</td>
+                                <td id="mAvgEncTot">-</td>
+                                <td id="mAvgMseAES">-</td>
+                                <td id="mAvgMaeAES">-</td>
+                                <td id="mAvgPsnrAES">-</td>
+                                <td id="mAvgMseRSA">-</td>
+                                <td id="mAvgMaeRSA">-</td>
+                                <td id="mAvgPsnrRSA">-</td>
+                                <td id="mAvgDecRSA">-</td>
+                                <td id="mAvgDecAES">-</td>
+                                <td id="mAvgDecTot">-</td>
+                                <td id="mAvgMseDec">-</td>
+                                <td id="mAvgMaeDec">-</td>
+                                <td id="mAvgPsnrDec">-</td>
+                                <td id="mAvgSizeOri">-</td>
+                                <td id="mAvgSizeAES">-</td>
+                                <td id="mAvgPctAES">-</td>
+                                <td id="mAvgSizeRSA">-</td>
+                                <td id="mAvgPctRSA">-</td>
+                                <td id="mAvgSizeDec">-</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+
+            <div class="controls mt-4 flex items-center justify-between flex-wrap gap-2">
+                <button id="btnExportExcel" class="btn">
+                    📊 Ekspor ke Excel (.xlsx) Multi-Tabel
+                </button>
+                <span class="text-xs text-gray-500">
+                    File Excel akan berisi lembar terpisah: <b>Waktu Komputasi</b>, <b>Perubahan Ukuran</b>, <b>Metrik
+                        Kualitas (MSE/MAE/PSNR)</b>, <b>Master</b>, dan <b>Ringkasan Rata-rata</b>.
+                </span>
+            </div>
+        </section>
+
+        <!-- RINGKASAN -->
+        <section class="card">
+            <h3>Ringkasan Proses</h3>
+            <div id="summary" class="grid grid-cols-3 gap-4 max-w-md mt-2">
+                <div class="bg-gray-100 p-3 rounded">
+                    <span class="block text-sm text-gray-500">Jumlah File</span>
+                    <span id="totalFiles" class="text-xl font-bold">0</span>
+                </div>
+                <div class="bg-green-100 p-3 rounded text-green-800">
+                    <span class="block text-sm text-green-600">Berhasil</span>
+                    <span id="successFiles" class="text-xl font-bold">0</span>
+                </div>
+                <div class="bg-red-100 p-3 rounded text-red-800">
+                    <span class="block text-sm text-red-600">Gagal</span>
+                    <span id="failedFiles" class="text-xl font-bold">0</span>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Script Utama -->
+    <script src="webenkrip_hybrid.js"></script>
+
+</body>
+
+</html>
